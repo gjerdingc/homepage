@@ -5,6 +5,7 @@ and saves edits made on the page (PUT /api/apps). Standard library only.
 """
 
 import base64
+import concurrent.futures
 import json
 import os
 import re
@@ -213,7 +214,7 @@ def read_sensor(entity):
     )
     ctx = None if HA_VERIFY_TLS else ssl._create_unverified_context()
     try:
-        with urllib.request.urlopen(req, timeout=5, context=ctx) as r:
+        with urllib.request.urlopen(req, timeout=4, context=ctx) as r:
             state = json.loads(r.read(64 * 1024).decode("utf-8"))
         try:
             value = float(state.get("state"))
@@ -223,13 +224,26 @@ def read_sensor(entity):
             unit = (state.get("attributes") or {}).get("unit_of_measurement") or ""
             result = {"value": value, "unit": str(unit)[:10]}
     except urllib.error.HTTPError as e:
-        hint = {401: "HA_TOKEN is wrong", 404: "no such entity"}.get(e.code, "")
+        hint = {
+            401: "(HA_TOKEN is wrong)",
+            403: "(blocked before reaching Home Assistant, e.g. a Traefik rule or HA ip_ban; "
+                 "try HA_URL=http://<home-assistant-ip>:8123)",
+            404: "(no such entity)",
+        }.get(e.code, "")
         print(f"Sensor lookup: {entity}: HTTP {e.code} {hint}".rstrip(), flush=True)
     except Exception as e:
         tls = " (self-signed certificate? set HA_VERIFY_TLS=false)" if isinstance(getattr(e, "reason", e), ssl.SSLError) else ""
-        print(f"Sensor lookup: could not reach {HA_URL}: {e}{tls}", flush=True)
+        print(f"Sensor lookup: {entity}: could not reach {HA_URL}: {e}{tls}", flush=True)
     _sensor_cache[entity] = (time.time() + SENSOR_CACHE_SECONDS, result)
     return result
+
+
+def read_sensors(entities):
+    """Read several sensors at once, so one slow sensor doesn't add up to a long wait."""
+    if not entities:
+        return {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(entities), 8)) as pool:
+        return dict(zip(entities, pool.map(read_sensor, entities)))
 
 
 def configured_sensors():
@@ -262,7 +276,10 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the browser gave up waiting; nothing to do
 
     def end_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -285,7 +302,7 @@ class Handler(SimpleHTTPRequestHandler):
             # used to look at anything else in Home Assistant.
             if not (HA_URL and HA_TOKEN):
                 return self._json(200, {"configured": False, "sensors": {}})
-            self._json(200, {"configured": True, "sensors": {e: read_sensor(e) for e in configured_sensors()}})
+            self._json(200, {"configured": True, "sensors": read_sensors(configured_sensors())})
         elif path == "/api/settings":
             self._json(200, {"pinRequired": bool(EDIT_PIN)})
         elif path.endswith("/") and path != "/":
