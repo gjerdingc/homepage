@@ -7,6 +7,7 @@ and saves edits made on the page (PUT /api/apps). Standard library only.
 import base64
 import json
 import os
+import re
 import shutil
 import ssl
 import tempfile
@@ -25,6 +26,10 @@ APPS_FILE = DATA_DIR / "apps.json"
 EDIT_PIN = os.environ.get("EDIT_PIN", "").strip()
 PORT = int(os.environ.get("PORT", "8080"))
 MAX_BODY = 256 * 1024
+HA_URL = os.environ.get("HA_URL", "").strip().rstrip("/")
+HA_TOKEN = os.environ.get("HA_TOKEN", "").strip()
+HA_VERIFY_TLS = os.environ.get("HA_VERIFY_TLS", "true").strip().lower() not in ("0", "false", "no")
+ENTITY_RE = re.compile(r"^sensor\.[a-z0-9_]+$")
 
 
 class InvalidConfig(ValueError):
@@ -91,6 +96,19 @@ def clean_config(data):
         out["categories"].append(
             {"name": _text(cat.get("name"), "Kategorinavn", 60, required=True), "apps": apps}
         )
+
+    sensors = data.get("sensors", [])
+    if not isinstance(sensors, list) or len(sensors) > 12:
+        raise InvalidConfig("Ugyldige sensorer")
+    if sensors:
+        out["sensors"] = []
+    for sensor in sensors:
+        if not isinstance(sensor, dict):
+            raise InvalidConfig("Ugyldig sensor")
+        entity = _text(sensor.get("entity"), "Sensor-ID", 120, required=True)
+        if not ENTITY_RE.match(entity):
+            raise InvalidConfig("Sensor-ID må se ut som sensor.stue_temperatur")
+        out["sensors"].append({"name": _text(sensor.get("name"), "Navn", 40, required=True), "entity": entity})
     return out
 
 
@@ -179,6 +197,49 @@ def find_icon(page_url):
     return icon
 
 
+_sensor_cache = {}
+SENSOR_CACHE_SECONDS = 30
+
+
+def read_sensor(entity):
+    """Return {"value", "unit"} for a Home Assistant sensor, or None if it can't be read."""
+    hit = _sensor_cache.get(entity)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    result = None
+    req = urllib.request.Request(
+        f"{HA_URL}/api/states/{entity}",
+        headers={"Authorization": f"Bearer {HA_TOKEN}", "User-Agent": "homepage"},
+    )
+    ctx = None if HA_VERIFY_TLS else ssl._create_unverified_context()
+    try:
+        with urllib.request.urlopen(req, timeout=5, context=ctx) as r:
+            state = json.loads(r.read(64 * 1024).decode("utf-8"))
+        try:
+            value = float(state.get("state"))
+        except (TypeError, ValueError):
+            print(f"Sensor lookup: {entity} is {state.get('state')!r}, not a number", flush=True)
+        else:
+            unit = (state.get("attributes") or {}).get("unit_of_measurement") or ""
+            result = {"value": value, "unit": str(unit)[:10]}
+    except urllib.error.HTTPError as e:
+        hint = {401: "HA_TOKEN is wrong", 404: "no such entity"}.get(e.code, "")
+        print(f"Sensor lookup: {entity}: HTTP {e.code} {hint}".rstrip(), flush=True)
+    except Exception as e:
+        tls = " (self-signed certificate? set HA_VERIFY_TLS=false)" if isinstance(getattr(e, "reason", e), ssl.SSLError) else ""
+        print(f"Sensor lookup: could not reach {HA_URL}: {e}{tls}", flush=True)
+    _sensor_cache[entity] = (time.time() + SENSOR_CACHE_SECONDS, result)
+    return result
+
+
+def configured_sensors():
+    try:
+        data = json.loads(APPS_FILE.read_text(encoding="utf-8"))
+        return [s["entity"] for s in data.get("sensors", []) if ENTITY_RE.match(s.get("entity", ""))]
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return []
+
+
 def known_app_urls():
     try:
         data = json.loads(APPS_FILE.read_text(encoding="utf-8"))
@@ -219,6 +280,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(body)
         elif path == "/api/icon":
             self._icon()
+        elif path == "/api/sensors":
+            # Only the sensors chosen on the page are read, so the token can't be
+            # used to look at anything else in Home Assistant.
+            if not (HA_URL and HA_TOKEN):
+                return self._json(200, {"configured": False, "sensors": {}})
+            self._json(200, {"configured": True, "sensors": {e: read_sensor(e) for e in configured_sensors()}})
         elif path == "/api/settings":
             self._json(200, {"pinRequired": bool(EDIT_PIN)})
         elif path.endswith("/") and path != "/":

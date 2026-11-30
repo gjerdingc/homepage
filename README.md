@@ -35,6 +35,20 @@ Viser en app bare forbokstaven, står grunnen i containerloggen i Portainer, på
 som starter med `Icon lookup:`. Står det `could not read`, kommer containeren ikke til
 appens adresse.
 
+### Temperaturer fra Home Assistant
+
+Under overskriften kan siden vise temperaturer (eller andre tall) fra Home Assistant som
+små brikker. I redigeringsmodus trykker du **+ Temperatur**, gir den et navn og limer inn
+sensorens *Entity ID* (f.eks. `sensor.aqara_2_temperature`). Trykk på en brikke for å
+endre, flytte eller fjerne den. Verdiene oppdateres hvert minutt.
+
+Bruk selve sensoren, ikke rommets temperatur i HA: rommet kan vise noe annet, f.eks.
+den innebygde «Device temperature» på en dørsensor.
+
+Krever `HA_URL` og `HA_TOKEN` på serveren (se Deployment). Siden henter bare sensorene
+som er lagt til her. Vises en brikke med «–», står grunnen i containerloggen på en linje
+som starter med `Sensor lookup:`.
+
 ## Hvordan det henger sammen
 
 - `site/`: selve siden (HTML, CSS, JS).
@@ -52,8 +66,16 @@ DATA_DIR=./data PORT=8000 python3 server.py
 ## Deployment
 
 Portainer stack from this repository, compose path `docker-compose.yml`.
-Optional stack environment variable: `EDIT_PIN` (PIN code required to edit the page;
-leave unset for no PIN).
+Optional stack environment variables:
+
+- `EDIT_PIN`: PIN code required to edit the page; leave unset for no PIN.
+- `HA_URL`: Home Assistant address as seen from the container, e.g.
+  `http://homeassistant:8123` (same Docker network) or `https://ha.example.net`.
+- `HA_TOKEN`: a Home Assistant long-lived access token (HA profile → Security →
+  Long-lived access tokens). Preferably made on a non-admin HA user.
+- `HA_VERIFY_TLS`: set to `false` if `HA_URL` is https with a self-signed certificate.
+
+Without `HA_URL` and `HA_TOKEN` the temperature chips are simply not shown.
 
 The container `homepage` has no host port. It joins the external Docker network `proxy`
 and serves plain HTTP on port 8080. Point Traefik at `http://homepage:8080`; Traefik

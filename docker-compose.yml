@@ -17,6 +17,13 @@ services:
       TZ: Europe/Oslo
       # Optional PIN code for editing the page. Leave empty for no PIN.
       EDIT_PIN: ${EDIT_PIN:-}
+      # Optional Home Assistant connection for the temperatures under the heading.
+      # HA_URL e.g. http://homeassistant:8123 or https://ha.example.net.
+      # HA_TOKEN is a long-lived access token (HA profile -> Security).
+      HA_URL: ${HA_URL:-}
+      HA_TOKEN: ${HA_TOKEN:-}
+      # Set to false if Home Assistant uses a self-signed certificate.
+      HA_VERIFY_TLS: ${HA_VERIFY_TLS:-true}
     volumes:
       # The app list edited on the page is saved here and survives redeploys.
       - /opt/homepage:/data

@@ -12,8 +12,13 @@
   const noticeEl = $("#notice");
   const editBar = $("#edit-bar");
   const editToggle = $("#edit-toggle");
+  const sensorsEl = $("#sensors");
+  const SENSOR_REFRESH_MS = 60 * 1000;
 
-  let config = { title: "", subtitle: "", openInNewTab: false, categories: [] };
+  let config = { title: "", subtitle: "", openInNewTab: false, categories: [], sensors: [] };
+  let readings = {};        // entity id -> { value, unit } or null, from Home Assistant
+  let haConfigured = true;  // false when the server has no HA_URL / HA_TOKEN
+  let sensorsLoaded = false;
   let editing = false;
   let pinRequired = false;
 
@@ -90,6 +95,76 @@
     return tile;
   }
 
+  /* ---------- Temperatures from Home Assistant ---------- */
+
+  function formatReading(r) {
+    if (!r) return "–";
+    const isTemp = r.unit === "°C" || r.unit === "°F";
+    const num = r.value.toLocaleString("nb-NO", {
+      minimumFractionDigits: isTemp ? 1 : 0,
+      maximumFractionDigits: 1,
+    });
+    if (isTemp) return `${num}°`;
+    return r.unit ? `${num} ${r.unit}` : num;
+  }
+
+  function sensorChip(sensor) {
+    const r = readings[sensor.entity];
+    const chip = el(editing ? "button" : "span", "chip");
+    const dot = el("span", "dot");
+    if (r && r.unit === "°C" && r.value < 10) dot.classList.add("cold");
+    if (!r) dot.classList.add("none");
+    chip.append(dot, document.createTextNode(sensor.name + " "), el("b", null, formatReading(r)));
+    if (editing) {
+      chip.type = "button";
+      chip.classList.add("is-editing");
+      chip.setAttribute("aria-label", `Rediger ${sensor.name}`);
+    }
+    return chip;
+  }
+
+  function renderSensors() {
+    const sensors = config.sensors;
+    sensorsEl.textContent = "";
+    if (!editing && (!sensors.length || !haConfigured || !sensorsLoaded)) {
+      sensorsEl.hidden = true;
+      return;
+    }
+    sensors.forEach((sensor, i) => {
+      const chip = sensorChip(sensor);
+      if (editing) chip.addEventListener("click", () => openSensorForm(i));
+      sensorsEl.append(chip);
+    });
+    if (editing) {
+      const add = el("button", "chip add-chip", "+ Temperatur");
+      add.type = "button";
+      add.addEventListener("click", () => openSensorForm(-1));
+      sensorsEl.append(add);
+      if (!haConfigured) {
+        sensorsEl.append(el("span", "sensors-note", "Home Assistant er ikke koblet til ennå (HA_URL og HA_TOKEN mangler på serveren)."));
+      }
+    }
+    sensorsEl.hidden = false;
+  }
+
+  async function refreshSensors() {
+    if (!config.sensors.length) return;
+    try {
+      const res = await fetch("api/sensors", { cache: "no-store" });
+      if (!res.ok) throw new Error(res.status);
+      const body = await res.json();
+      haConfigured = !!body.configured;
+      readings = body.sensors || {};
+    } catch {
+      readings = {};
+    }
+    sensorsLoaded = true;
+    renderSensors();
+  }
+
+  setInterval(() => { if (!document.hidden) refreshSensors(); }, SENSOR_REFRESH_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSensors(); });
+
   function makeCard(app, ci, ai, count) {
     const card = editing ? el("button", "card is-editing") : el("a", "card");
     if (editing) {
@@ -142,6 +217,7 @@
     document.body.classList.toggle("editing", editing);
     editBar.hidden = !editing;
     editToggle.hidden = editing;
+    renderSensors();
 
     appsEl.textContent = "";
     const cats = config.categories;
@@ -212,8 +288,9 @@
       throw new Error("PIN-koden stemmer ikke lenger. Trykk Ferdig og lås opp på nytt.");
     }
     if (!res.ok) throw new Error(body.error || `Kunne ikke lagre (${res.status}).`);
-    config = body;
+    config = { ...body, sensors: body.sensors || [] };
     render();
+    refreshSensors();
     toast("Lagret");
   }
 
@@ -381,6 +458,38 @@
     });
   }
 
+  function openSensorForm(i) {
+    const isNew = i < 0;
+    const sensor = isNew ? {} : config.sensors[i];
+    const n = config.sensors.length;
+    openForm({
+      title: isNew ? "Ny temperatur" : `Rediger ${sensor.name}`,
+      fields: [
+        { id: "name", label: "Navn", value: sensor.name, placeholder: "Stue" },
+        {
+          id: "entity", label: "Sensor i Home Assistant", value: sensor.entity, placeholder: "sensor.stue_temperatur",
+          help: "Entity ID fra Home Assistant: åpne sensoren, trykk på tannhjulet og kopier «Entity ID».",
+        },
+        ...(isNew ? [] : [{ id: "position", label: "Plassering", type: "select", value: i,
+          options: config.sensors.map((_, k) => `${k + 1} av ${n}`) }]),
+      ],
+      validate: (v) => {
+        if (!v.name) return "Gi temperaturen et navn.";
+        if (!/^sensor\.[a-z0-9_]+$/.test(v.entity)) return "Sensor-ID skal se ut som sensor.stue_temperatur.";
+        return null;
+      },
+      onSave: (v) => change((c) => {
+        c.sensors = c.sensors || [];
+        const item = { name: v.name, entity: v.entity };
+        if (isNew) return void c.sensors.push(item);
+        c.sensors.splice(i, 1);
+        c.sensors.splice(Number(v.position), 0, item);
+      }),
+      onDelete: isNew ? null : () => change((c) => c.sensors.splice(i, 1)),
+      confirmLabel: `Ja, fjern ${sensor.name || ""}`.trim(),
+    });
+  }
+
   function openHeadingForm() {
     openForm({
       title: "Overskrift",
@@ -453,8 +562,10 @@
         subtitle: data.subtitle || "",
         openInNewTab: !!data.openInNewTab,
         categories: (data.categories || []).map((c) => ({ name: c.name || "", apps: c.apps || [] })),
+        sensors: Array.isArray(data.sensors) ? data.sensors : [],
       };
       render();
+      refreshSensors();
     })
     .catch(() => showNotice("Fikk ikke hentet app-listen fra serveren."));
 })();
