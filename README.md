@@ -49,12 +49,33 @@ Krever `HA_URL` og `HA_TOKEN` på serveren (se Deployment). Siden henter bare se
 som er lagt til her. Vises en brikke med «–», står grunnen i containerloggen på en linje
 som starter med `Sensor lookup:`.
 
+## Hjemmelab-versjonen
+
+Samme app kan kjøres en gang til som side for hjemmelabben: nattblått tema, et serverskap
+i stedet for huset, en oversikt over maskiner og et statuslys på hver lenke. Det velges med
+`THEME=homelab` (se Deployment).
+
+- **Statuslys:** Hvert halve minutt sjekker serveren om adressen til hver app svarer.
+  Grønt betyr at den svarer, rødt (blinkende) at den ikke svarer, eller svarer 404 eller
+  5xx, som er det Traefik gir når appen bak er borte. Hold musen over lyset for å se siden
+  når den har vært nede. Står en app bak en Traefik-regel som stenger ute
+  Docker-nettverket, kan lyset bli grønt selv om bare Traefik svarer.
+- **Maskiner:** I redigeringsmodus trykker du **+ Legg til maskin** og skriver IP eller
+  navn. Maskinen regnes som oppe hvis den svarer på port 22, 443 eller 80 (også et «nei»
+  fra en lukket port teller, for da er maskinen der). Skriv `adresse:port` for å sjekke
+  én bestemt port.
+- Øverst vises «x av y maskiner oppe» og hvor mange tjenester som ikke svarer.
+- Når status endrer seg, står det i containerloggen på en linje som starter med `Status:`.
+
+Statuslysene kan også slås på for familiesiden med `STATUS_CHECKS=true`.
+
 ## Hvordan det henger sammen
 
 - `site/`: selve siden (HTML, CSS, JS).
 - `server.py`: en liten Python-server (kun standardbiblioteket). Den serverer siden,
   leser app-listen fra `/data/apps.json` og lagrer endringer dit.
-- `default-apps.json`: startlisten som kopieres til `/data/apps.json` første gang.
+- `default-apps.json`: startlisten som kopieres til `/data/apps.json` første gang
+  (`default-homelab.json` for hjemmelab-versjonen).
   Senere endringer gjøres på siden, ikke i denne filen.
 
 Kjøre lokalt:
@@ -75,7 +96,27 @@ Optional stack environment variables:
   Long-lived access tokens). Preferably made on a non-admin HA user.
 - `HA_VERIFY_TLS`: set to `false` if `HA_URL` is https with a self-signed certificate.
 
+- `THEME`: `homelab` for the homelab page; leave unset for the family page.
+- `STATUS_CHECKS`: `true`/`false` to force the status lights on or off (default: on
+  for `THEME=homelab`, off otherwise).
+- `CONTAINER_NAME` and `DATA_PATH`: needed when the same repository runs as a second
+  stack, so the two don't share a container name or an app list.
+
 Without `HA_URL` and `HA_TOKEN` the temperature chips are simply not shown.
+
+### Second stack for the homelab page
+
+Add another Portainer stack from this same repository and compose path, with:
+
+```
+THEME=homelab
+CONTAINER_NAME=homelab
+DATA_PATH=/opt/homelab
+```
+
+Point a Traefik router at `http://homelab:8080`. The first start fills the page from
+`default-homelab.json` (two machines and empty categories); everything else is added in
+edit mode. Both stacks get code updates with **Pull and redeploy**.
 
 The container `homepage` has no host port. It joins the external Docker network `proxy`
 and serves plain HTTP on port 8080. Point Traefik at `http://homepage:8080`; Traefik

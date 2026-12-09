@@ -10,6 +10,7 @@
   --accent: #e07a8b;      /* rose */
   --accent-soft: #fbe3e7;
   --sun: #f6c66b;         /* butter */
+  --ok: #4fae74;          /* status: answers */
   --cold: #6f9fd6;        /* below 10 °C */
   --line: #dbe5d8;
   --danger: #c4485e;
@@ -37,6 +38,7 @@
     --accent: #f29baa;
     --accent-soft: #3d2f40;
     --sun: #e9b85c;
+    --ok: #7fd19b;
     --cold: #7fb0e0;
     --line: #353b51;
     --danger: #f07d8f;
@@ -44,6 +46,28 @@
     --shadow: 0 1px 2px rgb(0 0 0 / 0.25), 0 6px 18px rgb(0 0 0 / 0.2);
     --shadow-hover: 0 2px 4px rgb(0 0 0 / 0.3), 0 14px 30px rgb(0 0 0 / 0.3);
   }
+}
+
+/* Homelab theme (THEME=homelab): night blue and teal, always dark. The attribute
+   selector outranks the plain :root rules above, also inside the dark-mode query. */
+:root[data-theme="homelab"] {
+  color-scheme: dark;
+  --bg: #141a26;
+  --bg-blob: #1b2638;
+  --card: #1e2636;
+  --icon-bg: #28324a;
+  --ink: #eef1f6;
+  --muted: #9aa4b8;
+  --accent: #4fd1c5;
+  --accent-soft: #1f3b44;
+  --sun: #f6c66b;
+  --cold: #7fb0e0;
+  --line: #2a3448;
+  --danger: #f07d8f;
+  --on-accent: #10202a;
+  --ok: #4fd1c5;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.25);
+  --shadow-hover: 0 2px 4px rgb(0 0 0 / 0.35), 0 14px 30px rgb(0 0 0 / 0.35);
 }
 
 * { box-sizing: border-box; }
@@ -102,7 +126,20 @@ body {
 .house .heart { fill: var(--accent); }
 .house .smoke circle { fill: var(--muted); opacity: 0.35; }
 
+/* Server rack instead of the house on the homelab page. */
+.rack { display: none; width: clamp(72px, 14vw, 104px); flex: none; }
+[data-theme="homelab"] .house { display: none; }
+[data-theme="homelab"] .rack { display: block; }
+.rack-frame { fill: #2b3650; }
+.rack-unit { fill: #3a4767; }
+.rack-led { fill: var(--accent); }
+.rack-led-blink { fill: var(--sun); }
+.rack-vents { fill: none; stroke: #55658a; stroke-width: 3; stroke-linecap: round; }
+.rack-cable { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; opacity: 0.6; }
+
 @media (prefers-reduced-motion: no-preference) {
+  .rack-led-blink { animation: blink 1.4s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0.45; } }
   .house .smoke circle { animation: puff 4s ease-in-out infinite; }
   .house .smoke circle:nth-child(2) { animation-delay: 0.6s; }
   .house .smoke circle:nth-child(3) { animation-delay: 1.2s; }
@@ -177,6 +214,8 @@ h1 {
 }
 .dot.cold { background: var(--cold); }
 .dot.none { background: var(--line); }
+.dot.ok { background: var(--ok); }
+.dot.warn { background: var(--danger); }
 .chip.is-editing, .add-chip {
   outline: 2px dashed var(--line);
   outline-offset: -2px;
@@ -263,6 +302,80 @@ h1 {
   border-radius: var(--radius-icon);
   background: var(--icon-bg);
 }
+.tile { position: relative; }
+
+/* Status light on an app's icon: green when the address answers. */
+.status-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 3px solid var(--card);
+  background: var(--ok);
+}
+.status-dot.is-down { background: var(--danger); }
+@media (prefers-reduced-motion: no-preference) {
+  .status-dot.is-down { animation: blink 1.4s steps(1) infinite; }
+}
+
+/* Machine overview: one small card per machine, up or down. */
+.machine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+.machine {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 2px solid transparent;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  color: inherit;
+  text-align: left;
+}
+.machine.is-down { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.machine-head { display: flex; align-items: center; gap: 9px; }
+.machine-name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1.08rem;
+  overflow-wrap: anywhere;
+}
+.led { width: 11px; height: 11px; flex: none; border-radius: 50%; background: var(--line); }
+.led.is-up { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+.led.is-down { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+.machine-host {
+  margin-left: 20px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.machine-state { margin-top: 8px; font-size: 0.9rem; }
+.machine.is-down .machine-state { color: var(--danger); font-weight: 700; }
+.machine-desc { font-size: 0.82rem; color: var(--muted); }
+.machine.is-editing { border: 2px dashed var(--line); cursor: pointer; }
+.machine.is-editing:hover { border-color: var(--accent); }
+.add-machine {
+  justify-content: center;
+  align-items: center;
+  min-height: 92px;
+  border: 2px dashed var(--line);
+  background: transparent;
+  box-shadow: none;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+}
+.add-machine:hover { border-color: var(--accent); color: var(--accent); }
+.machine:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
 .tile img {
   width: var(--icon-size);
   height: var(--icon-size);

@@ -1,0 +1,15 @@
+{
+  "title": "Hjemmelabben",
+  "subtitle": "Alt som surrer i skapet, samlet på ett sted.",
+  "openInNewTab": true,
+  "categories": [
+    { "name": "Nettverk", "apps": [] },
+    { "name": "Servere", "apps": [] },
+    { "name": "Overvåking", "apps": [] },
+    { "name": "Egne apper", "apps": [] }
+  ],
+  "machines": [
+    { "name": "Raspberry Pi", "host": "10.0.0.250", "description": "Docker, Traefik, Technitium" },
+    { "name": "Unraid", "host": "10.70.0.51", "description": "Lagring, Pi-hole" }
+  ]
+}

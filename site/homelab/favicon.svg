@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="box" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8196c9"/>
+      <stop offset=".55" stop-color="#4c5d8b"/>
+      <stop offset="1" stop-color="#2e3a5c"/>
+    </linearGradient>
+    <linearGradient id="bay" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3554"/>
+      <stop offset="1" stop-color="#1c2540"/>
+    </linearGradient>
+  </defs>
+  <!-- Feet -->
+  <rect x="15" y="55" width="9" height="5" rx="2" fill="#1b2236"/>
+  <rect x="40" y="55" width="9" height="5" rx="2" fill="#1b2236"/>
+  <!-- Body -->
+  <rect x="10" y="4" width="44" height="53" rx="9" fill="url(#box)" stroke="#1b2236" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M15 11q0-2.5 3-3" fill="none" stroke="#c8d6f5" stroke-width="2.6" stroke-linecap="round" opacity=".8"/>
+  <!-- Drive bays with lights -->
+  <rect x="16" y="13" width="32" height="8" rx="3" fill="url(#bay)" stroke="#1b2236" stroke-width="2"/>
+  <rect x="16" y="24.5" width="32" height="8" rx="3" fill="url(#bay)" stroke="#1b2236" stroke-width="2"/>
+  <circle cx="21" cy="17" r="2" fill="#4fd1c5"/>
+  <circle cx="21" cy="28.5" r="2" fill="#f4b860"/>
+  <path d="M28 17h14M28 28.5h14" stroke="#55658a" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Face -->
+  <circle cx="25" cy="42" r="2.1" fill="#141a2b"/>
+  <circle cx="39" cy="42" r="2.1" fill="#141a2b"/>
+  <circle cx="25.6" cy="41.3" r=".65" fill="#fff"/>
+  <circle cx="39.6" cy="41.3" r=".65" fill="#fff"/>
+  <ellipse cx="21.4" cy="46" rx="2.4" ry="1.4" fill="#e76f51" opacity=".6"/>
+  <ellipse cx="42.6" cy="46" rx="2.4" ry="1.4" fill="#e76f51" opacity=".6"/>
+  <path d="M29 46q3 3 6 0" fill="none" stroke="#141a2b" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

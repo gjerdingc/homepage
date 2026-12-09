@@ -5,7 +5,8 @@ services:
     image: homepage:latest
     # Rebuild on every deploy, so "Pull and redeploy" picks up changes from GitHub
     pull_policy: build
-    container_name: homepage
+    # A second stack (the homelab page) needs another name, e.g. CONTAINER_NAME=homelab.
+    container_name: ${CONTAINER_NAME:-homepage}
     restart: unless-stopped
     # No host port: plain HTTP on port 8080, only on the "proxy" network. Traefik there
     # terminates HTTPS and forwards to http://homepage:8080 (configured in Traefik).
@@ -17,6 +18,11 @@ services:
       TZ: Europe/Oslo
       # Optional PIN code for editing the page. Leave empty for no PIN.
       EDIT_PIN: ${EDIT_PIN:-}
+      # "homelab" for the homelab page (night theme, machine overview, status lights).
+      # Leave empty for the family page.
+      THEME: ${THEME:-}
+      # Status lights on links. Default: on for THEME=homelab, off otherwise.
+      STATUS_CHECKS: ${STATUS_CHECKS:-}
       # Optional Home Assistant connection for the temperatures under the heading.
       # HA_URL e.g. http://homeassistant:8123 or https://ha.example.net.
       # HA_TOKEN is a long-lived access token (HA profile -> Security).
@@ -26,7 +32,8 @@ services:
       HA_VERIFY_TLS: ${HA_VERIFY_TLS:-true}
     volumes:
       # The app list edited on the page is saved here and survives redeploys.
-      - /opt/homepage:/data
+      # Use another folder for a second stack, e.g. DATA_PATH=/opt/homelab.
+      - ${DATA_PATH:-/opt/homepage}:/data
 
 networks:
   proxy:

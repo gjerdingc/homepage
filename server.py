@@ -1,4 +1,4 @@
-"""Small web server for the family homepage.
+"""Small web server for the family homepage (or, with THEME=homelab, the homelab page).
 
 Serves the static files in ./site, serves the app list from DATA_DIR/apps.json,
 and saves edits made on the page (PUT /api/apps). Standard library only.
@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import ssl
 import tempfile
 import time
@@ -21,7 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SITE_DIR = ROOT / "site"
-DEFAULT_APPS = ROOT / "default-apps.json"
+THEME = "homelab" if os.environ.get("THEME", "").strip().lower() == "homelab" else "family"
+DEFAULT_APPS = ROOT / ("default-homelab.json" if THEME == "homelab" else "default-apps.json")
 DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 APPS_FILE = DATA_DIR / "apps.json"
 EDIT_PIN = os.environ.get("EDIT_PIN", "").strip()
@@ -31,6 +33,10 @@ HA_URL = os.environ.get("HA_URL", "").strip().rstrip("/")
 HA_TOKEN = os.environ.get("HA_TOKEN", "").strip()
 HA_VERIFY_TLS = os.environ.get("HA_VERIFY_TLS", "true").strip().lower() not in ("0", "false", "no")
 ENTITY_RE = re.compile(r"^sensor\.[a-z0-9_]+$")
+# Status lights on each link and the machine overview. On by default for the homelab page.
+_status_env = os.environ.get("STATUS_CHECKS", "").strip().lower()
+STATUS_CHECKS = _status_env in ("1", "true", "yes") if _status_env else THEME == "homelab"
+HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?$")
 
 
 class InvalidConfig(ValueError):
@@ -110,6 +116,23 @@ def clean_config(data):
         if not ENTITY_RE.match(entity):
             raise InvalidConfig("Sensor-ID må se ut som sensor.stue_temperatur")
         out["sensors"].append({"name": _text(sensor.get("name"), "Navn", 40, required=True), "entity": entity})
+
+    machines = data.get("machines", [])
+    if not isinstance(machines, list) or len(machines) > 24:
+        raise InvalidConfig("Ugyldige maskiner")
+    if machines:
+        out["machines"] = []
+    for machine in machines:
+        if not isinstance(machine, dict):
+            raise InvalidConfig("Ugyldig maskin")
+        host = _text(machine.get("host"), "Adresse", 260, required=True)
+        if not HOST_RE.match(host):
+            raise InvalidConfig("Adressen til maskinen må være en IP eller et navn, gjerne med :port")
+        item = {"name": _text(machine.get("name"), "Navn", 40, required=True), "host": host}
+        desc = _text(machine.get("description"), "Beskrivelse", 80)
+        if desc:
+            item["description"] = desc
+        out["machines"].append(item)
     return out
 
 
@@ -254,6 +277,101 @@ def configured_sensors():
         return []
 
 
+# ---------- Status checks ----------
+
+STATUS_CACHE_SECONDS = 30
+_status_cache = {}   # key -> (expires, up)
+_since = {}          # key -> (up, time the state last changed)
+MACHINE_PORTS = (22, 443, 80)
+
+
+def _remember(key, up):
+    prev = _since.get(key)
+    if not prev or prev[0] != up:
+        _since[key] = (up, time.time())
+        if prev:
+            print(f"Status: {key} is now {'up' if up else 'DOWN'}", flush=True)
+    return {"up": up, "since": int(_since[key][1])}
+
+
+def _cached(key, check):
+    hit = _status_cache.get(key)
+    if hit and hit[0] > time.time():
+        return _remember(key, hit[1])
+    up = check()
+    _status_cache[key] = (time.time() + STATUS_CACHE_SECONDS, up)
+    return _remember(key, up)
+
+
+def _app_up(url):
+    """An app is up if its address answers with a page. 404 and 5xx count as down:
+    that is what Traefik answers when the app behind it is gone."""
+    req = urllib.request.Request(url, headers={"User-Agent": "homepage-status"})
+    # Only checks whether the address answers, nothing secret is sent, so a
+    # self-signed certificate is fine here.
+    ctx = ssl._create_unverified_context()
+    try:
+        with urllib.request.urlopen(req, timeout=5, context=ctx) as r:
+            r.read(1024)
+            return True
+    except urllib.error.HTTPError as e:
+        return e.code < 500 and e.code != 404
+    except Exception:
+        return False
+
+
+def _machine_up(host):
+    """A machine is up if it answers on the network. Connecting to a closed port
+    is fine too: the refusal itself comes from the machine. Only silence means down."""
+    name, _, port = host.partition(":")
+    for p in ([int(port)] if port else MACHINE_PORTS):
+        try:
+            socket.create_connection((name, p), timeout=2).close()
+            return True
+        except ConnectionRefusedError:
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def read_status():
+    try:
+        data = json.loads(APPS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    urls = sorted({a.get("url") for c in data.get("categories", []) for a in c.get("apps", []) if a.get("url")})
+    hosts = sorted({m.get("host") for m in data.get("machines", []) if HOST_RE.match(m.get("host", ""))})
+    jobs = [("app", u) for u in urls] + [("machine", h) for h in hosts]
+    if not jobs:
+        return {"apps": {}, "machines": {}}
+
+    def run(job):
+        kind, target = job
+        check = (lambda: _app_up(target)) if kind == "app" else (lambda: _machine_up(target))
+        return kind, target, _cached(f"{kind}:{target}", check)
+
+    out = {"apps": {}, "machines": {}}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(jobs), 16)) as pool:
+        for kind, target, result in pool.map(run, jobs):
+            out["apps" if kind == "app" else "machines"][target] = result
+    return out
+
+
+def themed_page():
+    html = (SITE_DIR / "index.html").read_text(encoding="utf-8")
+    if THEME == "homelab":
+        html = html.replace('<html lang="nb">', '<html lang="nb" data-theme="homelab">', 1)
+        html = html.replace(
+            '<link rel="icon" href="favicon.svg" type="image/svg+xml">',
+            '<link rel="icon" href="favicon.svg" type="image/svg+xml">\n'
+            '  <link rel="apple-touch-icon" href="apple-touch-icon.png">\n'
+            '  <meta name="theme-color" content="#141a26">',
+            1,
+        )
+    return html.encode("utf-8")
+
+
 def known_app_urls():
     try:
         data = json.loads(APPS_FILE.read_text(encoding="utf-8"))
@@ -287,7 +405,18 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
-        if path == "/apps.json":
+        if path in ("/", "/index.html"):
+            body = themed_page()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif THEME == "homelab" and path in ("/favicon.svg", "/apple-touch-icon.png"):
+            self.path = "/homelab" + path
+            super().do_GET()
+        elif path == "/apps.json":
             body = APPS_FILE.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -303,8 +432,12 @@ class Handler(SimpleHTTPRequestHandler):
             if not (HA_URL and HA_TOKEN):
                 return self._json(200, {"configured": False, "sensors": {}})
             self._json(200, {"configured": True, "sensors": read_sensors(configured_sensors())})
+        elif path == "/api/status":
+            if not STATUS_CHECKS:
+                return self._json(404, {"error": "Statussjekk er slått av"})
+            self._json(200, read_status())
         elif path == "/api/settings":
-            self._json(200, {"pinRequired": bool(EDIT_PIN)})
+            self._json(200, {"pinRequired": bool(EDIT_PIN), "theme": THEME, "statusChecks": STATUS_CHECKS})
         elif path.endswith("/") and path != "/":
             self.send_error(404)
         else:
@@ -373,5 +506,5 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     ensure_data_file()
-    print(f"Homepage on 0.0.0.0:{PORT}, data in {APPS_FILE}", flush=True)
+    print(f"Homepage on 0.0.0.0:{PORT}, theme {THEME}, status checks {'on' if STATUS_CHECKS else 'off'}, data in {APPS_FILE}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

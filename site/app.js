@@ -14,11 +14,15 @@
   const editToggle = $("#edit-toggle");
   const sensorsEl = $("#sensors");
   const SENSOR_REFRESH_MS = 60 * 1000;
+  const STATUS_REFRESH_MS = 30 * 1000;
 
-  let config = { title: "", subtitle: "", openInNewTab: false, categories: [], sensors: [] };
+  let config = { title: "", subtitle: "", openInNewTab: false, categories: [], sensors: [], machines: [] };
   let readings = {};        // entity id -> { value, unit } or null, from Home Assistant
   let haConfigured = true;  // false when the server has no HA_URL / HA_TOKEN
   let sensorsLoaded = false;
+  let statusChecks = false;  // set by the server (on for THEME=homelab)
+  let status = null;
+  let configLoaded = false;         // { apps: {url: {up, since}}, machines: {host: {up, since}} }
   let editing = false;
   let pinRequired = false;
 
@@ -66,8 +70,11 @@
   function makeTile(app) {
     const tile = el("span", "tile");
     tile.setAttribute("aria-hidden", "true");
+    // Keeps other children (the status light) and only swaps the picture for a letter.
     const showLetter = () => {
-      tile.textContent = app.name.trim().charAt(0).toUpperCase();
+      const img = tile.querySelector("img");
+      if (img) img.remove();
+      tile.prepend(app.name.trim().charAt(0).toUpperCase());
       tile.classList.add("letter");
       tile.style.background = letterColor(app.name);
     };
@@ -93,6 +100,101 @@
     img.src = candidates[0];
     tile.append(img);
     return tile;
+  }
+
+  /* ---------- Status lights ---------- */
+
+  function sinceText(ts) {
+    const d = new Date(ts * 1000);
+    const time = d.toLocaleTimeString("nb-NO", { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === new Date().toDateString()) return `siden ${time}`;
+    return `siden ${d.toLocaleDateString("nb-NO", { day: "numeric", month: "short" })} ${time}`;
+  }
+
+  function statusDot(st) {
+    const dot = el("span", st.up ? "status-dot is-up" : "status-dot is-down");
+    const text = st.up ? "Svarer" : `Svarer ikke ${sinceText(st.since)}`;
+    dot.title = text;
+    dot.append(el("span", "visually-hidden", text));
+    return dot;
+  }
+
+  async function refreshStatus() {
+    if (!statusChecks || !configLoaded) return;
+    try {
+      const res = await fetch("api/status", { cache: "no-store" });
+      if (!res.ok) throw new Error(res.status);
+      status = await res.json();
+    } catch {
+      status = null;
+    }
+    render();
+  }
+
+  setInterval(() => { if (!document.hidden) refreshStatus(); }, STATUS_REFRESH_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshStatus(); });
+
+  function makeMachine(machine, i) {
+    const st = status && status.machines[machine.host];
+    const card = el(editing ? "button" : "div", "machine");
+    if (st && !st.up) card.classList.add("is-down");
+    const head = el("span", "machine-head");
+    head.append(el("span", st ? (st.up ? "led is-up" : "led is-down") : "led"), el("span", "machine-name", machine.name));
+    card.append(head, el("span", "machine-host", machine.host));
+    let line = "Sjekker …";
+    if (st) line = st.up ? "Oppe" : `Svarer ikke ${sinceText(st.since)}`;
+    card.append(el("span", "machine-state", line));
+    if (machine.description) card.append(el("span", "machine-desc", machine.description));
+    if (editing) {
+      card.type = "button";
+      card.classList.add("is-editing");
+      card.setAttribute("aria-label", `Rediger ${machine.name}`);
+      card.addEventListener("click", () => openMachineForm(i));
+    }
+    return card;
+  }
+
+  function renderMachines() {
+    const machines = config.machines;
+    if (!statusChecks || (!editing && !machines.length)) return null;
+    const section = el("section", "category machines");
+    const head = el("div", "category-head");
+    head.append(el("h2", null, "Maskiner"));
+    section.append(head);
+    const grid = el("div", "machine-grid");
+    machines.forEach((m, i) => grid.append(makeMachine(m, i)));
+    if (editing) {
+      const add = el("button", "machine add-machine", "+ Legg til maskin");
+      add.type = "button";
+      add.addEventListener("click", () => openMachineForm(-1));
+      grid.append(add);
+    }
+    section.append(grid);
+    return section;
+  }
+
+  function summaryChips() {
+    if (!statusChecks || !status) return [];
+    const chips = [];
+    const machines = config.machines.filter((m) => status.machines[m.host]);
+    if (machines.length) {
+      const up = machines.filter((m) => status.machines[m.host].up).length;
+      chips.push([up === machines.length ? "" : "warn",
+        `${up} av ${machines.length} ${machines.length === 1 ? "maskin" : "maskiner"} oppe`]);
+    }
+    const apps = config.categories.flatMap((c) => c.apps).filter((a) => status.apps[a.url]);
+    if (apps.length) {
+      const down = apps.filter((a) => !status.apps[a.url].up).length;
+      chips.push(down ? ["warn", `${down} ${down === 1 ? "tjeneste svarer" : "tjenester svarer"} ikke`]
+                      : ["", "Alle tjenester svarer"]);
+    }
+    return chips.map(([cls, text]) => {
+      const chip = el("span", "chip summary");
+      const dot = el("span", "dot ok");
+      if (cls) dot.className = "dot warn";
+      chip.append(dot, document.createTextNode(text));
+      return chip;
+    });
   }
 
   /* ---------- Temperatures from Home Assistant ---------- */
@@ -126,11 +228,14 @@
   function renderSensors() {
     const sensors = config.sensors;
     sensorsEl.textContent = "";
-    if (!editing && (!sensors.length || !haConfigured || !sensorsLoaded)) {
+    const summary = summaryChips();
+    const showSensors = editing || (sensors.length && haConfigured && sensorsLoaded);
+    if (!showSensors && !summary.length) {
       sensorsEl.hidden = true;
       return;
     }
-    sensors.forEach((sensor, i) => {
+    sensorsEl.append(...summary);
+    if (showSensors) sensors.forEach((sensor, i) => {
       const chip = sensorChip(sensor);
       if (editing) chip.addEventListener("click", () => openSensorForm(i));
       sensorsEl.append(chip);
@@ -182,7 +287,10 @@
     const text = el("span", "card-text");
     text.append(el("span", "card-name", app.name));
     if (app.description) text.append(el("span", "card-desc", app.description));
-    card.append(makeTile(app), text);
+    const tile = makeTile(app);
+    const st = statusChecks && status && status.apps[app.url];
+    if (st) tile.append(statusDot(st));
+    card.append(tile, text);
 
     if (!editing) return card;
 
@@ -220,6 +328,8 @@
     renderSensors();
 
     appsEl.textContent = "";
+    const machinesSection = renderMachines();
+    if (machinesSection) appsEl.append(machinesSection);
     const cats = config.categories;
     cats.forEach((cat, ci) => {
       if (!editing && !cat.apps.length) return;
@@ -288,9 +398,10 @@
       throw new Error("PIN-koden stemmer ikke lenger. Trykk Ferdig og lås opp på nytt.");
     }
     if (!res.ok) throw new Error(body.error || `Kunne ikke lagre (${res.status}).`);
-    config = { ...body, sensors: body.sensors || [] };
+    config = { ...body, sensors: body.sensors || [], machines: body.machines || [] };
     render();
     refreshSensors();
+    refreshStatus();
     toast("Lagret");
   }
 
@@ -490,6 +601,40 @@
     });
   }
 
+  function openMachineForm(i) {
+    const isNew = i < 0;
+    const machine = isNew ? {} : config.machines[i];
+    const n = config.machines.length;
+    openForm({
+      title: isNew ? "Ny maskin" : `Rediger ${machine.name}`,
+      fields: [
+        { id: "name", label: "Navn", value: machine.name, placeholder: "Raspberry Pi" },
+        {
+          id: "host", label: "Adresse", value: machine.host, placeholder: "10.0.0.250",
+          help: "IP eller navn. Siden ser om maskinen svarer på nettet (port 22, 443 eller 80). Legg til :port for å sjekke en bestemt port.",
+        },
+        { id: "description", label: "Beskrivelse (valgfritt)", value: machine.description, placeholder: "Docker, Technitium" },
+        ...(isNew ? [] : [{ id: "position", label: "Plassering", type: "select", value: i,
+          options: config.machines.map((_, k) => `${k + 1} av ${n}`) }]),
+      ],
+      validate: (v) => {
+        if (!v.name) return "Gi maskinen et navn.";
+        if (!/^[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?$/.test(v.host)) return "Adressen skal være en IP eller et navn, f.eks. 10.0.0.250 eller nas.lan:5000.";
+        return null;
+      },
+      onSave: (v) => change((c) => {
+        c.machines = c.machines || [];
+        const item = { name: v.name, host: v.host };
+        if (v.description) item.description = v.description;
+        if (isNew) return void c.machines.push(item);
+        c.machines.splice(i, 1);
+        c.machines.splice(Number(v.position), 0, item);
+      }),
+      onDelete: isNew ? null : () => change((c) => c.machines.splice(i, 1)),
+      confirmLabel: `Ja, fjern ${machine.name || ""}`.trim(),
+    });
+  }
+
   function openHeadingForm() {
     openForm({
       title: "Overskrift",
@@ -548,7 +693,11 @@
 
   fetch("api/settings", { cache: "no-store" })
     .then((r) => (r.ok ? r.json() : {}))
-    .then((s) => { pinRequired = !!s.pinRequired; })
+    .then((s) => {
+      pinRequired = !!s.pinRequired;
+      statusChecks = !!s.statusChecks;
+      refreshStatus();
+    })
     .catch(() => {});
 
   fetch("apps.json", { cache: "no-store" })
@@ -563,9 +712,12 @@
         openInNewTab: !!data.openInNewTab,
         categories: (data.categories || []).map((c) => ({ name: c.name || "", apps: c.apps || [] })),
         sensors: Array.isArray(data.sensors) ? data.sensors : [],
+        machines: Array.isArray(data.machines) ? data.machines : [],
       };
+      configLoaded = true;
       render();
       refreshSensors();
+      refreshStatus();
     })
     .catch(() => showNotice("Fikk ikke hentet app-listen fra serveren."));
 })();
