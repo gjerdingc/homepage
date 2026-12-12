@@ -2,12 +2,13 @@
 services:
   homepage:
     build: .
-    # Each stack needs its own name (stack variable CONTAINER_NAME), and Traefik must point
-    # at that name. The service name "homepage" is an alias on the proxy network that every
-    # stack built from this file shares, so http://homepage:8080 reaches all of them at random.
     image: ${CONTAINER_NAME:-homepage}:latest
     # Rebuild on every deploy, so "Pull and redeploy" picks up changes from GitHub
     pull_policy: build
+    # Each stack needs its own name (stack variable CONTAINER_NAME, e.g. hjemme and homelab),
+    # also used for its image so one stack's build doesn't replace the other's. Point Traefik
+    # at that name. Never at "homepage": that service name is an alias on the proxy network
+    # shared by every stack built from this file, so it reaches all of them at random.
     container_name: ${CONTAINER_NAME:-homepage}
     restart: unless-stopped
     # No host port: plain HTTP on port 8080, only on the "proxy" network. Traefik there
@@ -20,9 +21,21 @@ services:
       TZ: Europe/Oslo
       # Optional PIN code for editing the page. Leave empty for no PIN.
       EDIT_PIN: ${EDIT_PIN:-}
+      # "homelab" for the homelab page (night theme, machine overview, status lights).
+      # Leave empty for the family page.
+      THEME: ${THEME:-}
+      # Status lights on links. Default: on for THEME=homelab, off otherwise.
+      STATUS_CHECKS: ${STATUS_CHECKS:-}
+      # Optional Home Assistant connection for the temperatures under the heading.
+      # HA_URL e.g. http://homeassistant:8123 or https://ha.example.net.
+      # HA_TOKEN is a long-lived access token (HA profile -> Security).
+      HA_URL: ${HA_URL:-}
+      HA_TOKEN: ${HA_TOKEN:-}
+      # Set to false if Home Assistant uses a self-signed certificate.
+      HA_VERIFY_TLS: ${HA_VERIFY_TLS:-true}
     volumes:
       # The app list edited on the page is saved here and survives redeploys.
-      # Give each stack its own folder (stack variable DATA_PATH).
+      # Use another folder for a second stack, e.g. DATA_PATH=/opt/homelab.
       - ${DATA_PATH:-/opt/homepage}:/data
 
 networks:
