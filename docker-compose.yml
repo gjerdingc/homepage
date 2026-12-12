@@ -2,13 +2,16 @@
 services:
   homepage:
     build: .
-    image: homepage:latest
+    # Each stack needs its own name (stack variable CONTAINER_NAME), and Traefik must point
+    # at that name. The service name "homepage" is an alias on the proxy network that every
+    # stack built from this file shares, so http://homepage:8080 reaches all of them at random.
+    image: ${CONTAINER_NAME:-homepage}:latest
     # Rebuild on every deploy, so "Pull and redeploy" picks up changes from GitHub
     pull_policy: build
-    container_name: homepage
+    container_name: ${CONTAINER_NAME:-homepage}
     restart: unless-stopped
     # No host port: plain HTTP on port 8080, only on the "proxy" network. Traefik there
-    # terminates HTTPS and forwards to http://homepage:8080 (configured in Traefik).
+    # terminates HTTPS and forwards to http://<CONTAINER_NAME>:8080 (configured in Traefik).
     expose:
       - "8080"
     networks:
@@ -19,7 +22,8 @@ services:
       EDIT_PIN: ${EDIT_PIN:-}
     volumes:
       # The app list edited on the page is saved here and survives redeploys.
-      - /opt/homepage:/data
+      # Give each stack its own folder (stack variable DATA_PATH).
+      - ${DATA_PATH:-/opt/homepage}:/data
 
 networks:
   proxy:

@@ -52,14 +52,23 @@ DATA_DIR=./data PORT=8000 python3 server.py
 ## Deployment
 
 Portainer stack from this repository, compose path `docker-compose.yml`.
-Optional stack environment variable: `EDIT_PIN` (PIN code required to edit the page;
-leave unset for no PIN).
+Stack environment variables (all optional):
 
-The container `homepage` has no host port. It joins the external Docker network `proxy`
-and serves plain HTTP on port 8080. Point Traefik at `http://homepage:8080`; Traefik
+- `EDIT_PIN`: PIN code required to edit the page; leave unset for no PIN.
+- `CONTAINER_NAME`: container and image name, default `homepage`.
+- `DATA_PATH`: host folder for `apps.json`, default `/opt/homepage`.
+
+The container has no host port. It joins the external Docker network `proxy` and serves
+plain HTTP on port 8080. Point Traefik at `http://<CONTAINER_NAME>:8080`; Traefik
 terminates HTTPS.
 
-The app list is stored in `/opt/homepage/apps.json` on the host, so edits survive
+**Running more than one copy** (for example a home page and a lab page): give each stack
+its own `CONTAINER_NAME` and `DATA_PATH`, and point each Traefik route at its own
+container name. Never point Traefik at the service name `homepage`: every stack built from
+this file gets that name as an alias on the `proxy` network, so Docker answers with a
+random one of the containers for each request, and the pages get mixed up.
+
+The app list is stored in `apps.json` in `DATA_PATH` on the host, so edits survive
 redeploys. Back up that file if you want to keep the list.
 
 To update, use **Pull and redeploy** on the stack.
